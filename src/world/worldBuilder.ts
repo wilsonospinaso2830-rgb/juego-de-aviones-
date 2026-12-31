@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SURFACE_SITES } from './aircraftSpecs';
+import { SURFACE_SITES } from './worldConfig';
 import {
   createCarrierDeckTexture,
   createHangarFloorTexture,
@@ -8,8 +8,8 @@ import {
   createSoftRadialTexture,
   createTerrainTexture,
   type PbrTextureSet,
-} from './textures';
-import type { MountainCollider, SurfaceSite } from './types';
+} from '../aircraft/textures';
+import type { MountainCollider, SurfaceSite } from '../types';
 
 export interface IslandPlate {
   name: string;

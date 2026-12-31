@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { buildAircraftRig, drawCockpitInstruments, drawHolographicHud } from './aircraftBuilder';
-import { AIRCRAFT_SPECS, SURFACE_SITES } from './aircraftSpecs';
-import { FlightAudioEngine } from './audio';
+import { drawCockpitInstruments, drawHolographicHud } from '../aircraft/aircraftBuilder';
+import { AIRCRAFT_SPECS } from '../aircraft/aircraftSpecs';
+import { FlightAudioEngine } from '../audio/audioEngine';
+import { loadAircraftModel } from '../aircraft/modelLoader';
 import { CANYON_WAYPOINTS, CARRIER_CIRCUIT_POINT, MISSIONS_BY_ID } from './missions';
-import { createSoftRadialTexture } from './textures';
+import { createSoftRadialTexture } from '../aircraft/textures';
 import type {
   AircraftId,
   AircraftRig,
@@ -20,8 +20,11 @@ import type {
   TargetProjection,
   TouchInputState,
   WeatherMode,
-} from './types';
-import { buildHangarStage, buildWorld, querySurfaceHeight, type HangarData, type WorldData } from './worldBuilder';
+} from '../types';
+import { SURFACE_SITES } from '../world/worldConfig';
+import { createAircraftEnvironment } from '../world/environment';
+import { applyWeatherLighting as applyWorldWeather } from '../world/climate';
+import { buildHangarStage, buildWorld, querySurfaceHeight, type HangarData, type WorldData } from '../world/worldBuilder';
 
 // Module-level reusable math scratch objects (zero per-frame GC)
 const _v1 = new THREE.Vector3();
@@ -306,38 +309,8 @@ export class SimulatorEngine {
     this.scene.background = new THREE.Color('#202a38');
     this.scene.fog = new THREE.FogExp2('#b4d2e8', 0.00014);
 
-    // Rich procedural studio+sky environment map via PMREMGenerator for glossy paint, glass & chrome reflections
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const envScene = new THREE.Scene();
-    envScene.add(new RoomEnvironment());
-    // Add bright overhead softboxes & sky-blue horizon strips to enrich fuselage/canopy reflections
-    const skyPanelMat = new THREE.MeshBasicMaterial({ color: 0xbfe2ff });
-    const keyPanelMat = new THREE.MeshBasicMaterial({ color: 0xfff8eb });
-    const floorBounceMat = new THREE.MeshBasicMaterial({ color: 0x5c6672 });
-    const topBox = new THREE.Mesh(new THREE.PlaneGeometry(18, 6), keyPanelMat);
-    topBox.position.set(0, 10, 0);
-    topBox.rotation.x = Math.PI / 2;
-    const skyStripL = new THREE.Mesh(new THREE.PlaneGeometry(20, 8), skyPanelMat);
-    skyStripL.position.set(-12, 4, 0);
-    skyStripL.rotation.y = Math.PI / 2;
-    const skyStripR = skyStripL.clone();
-    skyStripR.position.x = 12;
-    skyStripR.rotation.y = -Math.PI / 2;
-    const bounceBox = new THREE.Mesh(new THREE.PlaneGeometry(26, 26), floorBounceMat);
-    bounceBox.position.set(0, -4, 0);
-    bounceBox.rotation.x = -Math.PI / 2;
-    envScene.add(topBox, skyStripL, skyStripR, bounceBox);
-    this.envTexture = pmrem.fromScene(envScene, 0.03).texture;
+    this.envTexture = createAircraftEnvironment(this.renderer);
     this.scene.environment = this.envTexture;
-    // Dispose temporary envScene helper meshes/materials
-    envScene.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        mats.forEach((m) => m.dispose());
-      }
-    });
-    pmrem.dispose();
 
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
@@ -628,7 +601,7 @@ export class SimulatorEngine {
       this.rig.dispose();
       this.rig = null;
     }
-    this.rig = buildAircraftRig(id, this.anisotropy);
+    this.rig = loadAircraftModel({ ...AIRCRAFT_SPECS[id], anisotropy: this.anisotropy });
     this.audio.setAircraftSound(this.rig.spec.soundType);
 
     if (this.phase === 'hangar') {
@@ -728,90 +701,14 @@ export class SimulatorEngine {
   }
 
   private applyWeatherLighting() {
-    const sky = this.world.skyUniforms;
-    if (this.weather === 'sunset') {
-      sky.uZenith.value.set('#2c3c6e');
-      sky.uHorizon.value.set('#f59a5b');
-      sky.uGround.value.set('#5a3d3b');
-      sky.uSunColor.value.set('#ffbc73');
-      sky.uStars.value = 0.08;
-      this.world.sunDir.set(-0.72, 0.16, -0.68).normalize();
-      this.scene.background = new THREE.Color('#c97d56');
-      this.scene.fog = new THREE.FogExp2('#d9936a', 0.00014);
-      this.sunLight.color.set('#ffc184');
-      this.sunLight.intensity = 2.05;
-      this.hemiLight.color.set('#ffd4aa');
-      this.hemiLight.groundColor.set('#3d2c36');
-      this.hemiLight.intensity = 0.78;
-      this.world.cloudMat.color.set('#ffdcc0');
-      this.world.cloudMat.opacity = 0.8;
-      this.world.oceanMat.color.set('#0e3c5f');
-      this.world.terminalGlass.emissiveIntensity = 0.95;
-      this.renderer.toneMappingExposure = 1.05;
-      if (this.rig?.controls.cockpitLight) this.rig.controls.cockpitLight.intensity = 0.65;
-    } else if (this.weather === 'night') {
-      sky.uZenith.value.set('#040914');
-      sky.uHorizon.value.set('#10203a');
-      sky.uGround.value.set('#050a14');
-      sky.uSunColor.value.set('#000000');
-      sky.uStars.value = 1.0;
-      this.world.sunDir.set(0.35, 0.55, -0.75).normalize();
-      this.scene.background = new THREE.Color('#081326');
-      this.scene.fog = new THREE.FogExp2('#0e1c36', 0.00016);
-      this.sunLight.color.set('#8ab4f8');
-      this.sunLight.intensity = 0.52;
-      this.hemiLight.color.set('#3b5984');
-      this.hemiLight.groundColor.set('#0f172a');
-      this.hemiLight.intensity = 0.42;
-      this.world.cloudMat.color.set('#283a55');
-      this.world.cloudMat.opacity = 0.52;
-      this.world.oceanMat.color.set('#041b30');
-      this.world.terminalGlass.emissiveIntensity = 1.75;
-      this.renderer.toneMappingExposure = 1.24;
-      if (this.rig?.controls.cockpitLight) this.rig.controls.cockpitLight.intensity = 1.9;
-    } else if (this.weather === 'overcast') {
-      sky.uZenith.value.set('#536579');
-      sky.uHorizon.value.set('#96a8b8');
-      sky.uGround.value.set('#46525c');
-      sky.uSunColor.value.set('#d4dce2');
-      sky.uStars.value = 0.0;
-      this.world.sunDir.set(0.25, 0.85, -0.45).normalize();
-      this.scene.background = new THREE.Color('#8e9fae');
-      this.scene.fog = new THREE.FogExp2('#96a7b5', 0.00028);
-      this.sunLight.color.set('#dce6f0');
-      this.sunLight.intensity = 1.15;
-      this.hemiLight.color.set('#b8c6d4');
-      this.hemiLight.groundColor.set('#4b5359');
-      this.hemiLight.intensity = 1.05;
-      this.world.cloudMat.color.set('#cbd5e1');
-      this.world.cloudMat.opacity = 0.92;
-      this.world.oceanMat.color.set('#184159');
-      this.world.terminalGlass.emissiveIntensity = 0.72;
-      this.renderer.toneMappingExposure = 1.02;
-      if (this.rig?.controls.cockpitLight) this.rig.controls.cockpitLight.intensity = 0.55;
-    } else {
-      // Clear daylight
-      sky.uZenith.value.set('#255c99');
-      sky.uHorizon.value.set('#b8d5eb');
-      sky.uGround.value.set('#476b87');
-      sky.uSunColor.value.set('#fff2d4');
-      sky.uStars.value = 0.0;
-      this.world.sunDir.set(0.55, 0.58, -0.6).normalize();
-      this.scene.background = new THREE.Color('#a4cae6');
-      this.scene.fog = new THREE.FogExp2('#b8d5eb', 0.00011);
-      this.sunLight.color.set('#fff4df');
-      this.sunLight.intensity = 2.35;
-      this.hemiLight.color.set('#aad4f5');
-      this.hemiLight.groundColor.set('#4b5c49');
-      this.hemiLight.intensity = 0.95;
-      this.world.cloudMat.color.set('#f8fafc');
-      this.world.cloudMat.opacity = 0.78;
-      this.world.oceanMat.color.set('#0b4b75');
-      this.world.terminalGlass.emissiveIntensity = 0.45;
-      this.renderer.toneMappingExposure = 1.08;
-      if (this.rig?.controls.cockpitLight) this.rig.controls.cockpitLight.intensity = 0.25;
-    }
-    sky.uSunDir.value.copy(this.world.sunDir);
+    applyWorldWeather(this.weather, {
+      scene: this.scene,
+      world: this.world,
+      sunLight: this.sunLight,
+      hemiLight: this.hemiLight,
+      renderer: this.renderer,
+      cockpitLight: this.rig?.controls.cockpitLight,
+    });
   }
 
   /** Spawns aircraft COMPLETELY STOPPED (0 kt, 0% throttle) with gear extended flush on deck/runway */

@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import { AIRCRAFT_SPECS } from './aircraftSpecs';
 import {
+  buildLoftedFuselage,
+  createAircraftMaterial,
+  makeBeveledControlSurface,
+  makeWingProfile as makeWingGeo,
+  type FuselageStation,
+} from './aircraftGeometry';
+import {
   createA10Skin,
   createB777Skin,
   createBoeingSkin,
@@ -15,36 +22,7 @@ import {
   createTyphoonSkin,
   type PbrTextureSet,
 } from './textures';
-import type { AircraftId, AircraftRig, ControlSurfaceRefs } from './types';
-
-function makeWingGeo(
-  rootChord: number,
-  tipChord: number,
-  halfSpan: number,
-  sweepBack: number,
-  thickness: number,
-  side: 1 | -1,
-): THREE.ExtrudeGeometry {
-  const shape = new THREE.Shape();
-  shape.moveTo(0, rootChord * 0.45);
-  shape.lineTo(halfSpan * side, tipChord * 0.45 - sweepBack);
-  shape.lineTo(halfSpan * side, -tipChord * 0.55 - sweepBack);
-  shape.lineTo(0, -rootChord * 0.55);
-  shape.closePath();
-
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: thickness,
-    bevelEnabled: true,
-    bevelThickness: thickness * 0.35,
-    bevelSize: Math.min(0.08, thickness * 0.4),
-    bevelSegments: 2,
-  });
-  // Map shape X->X, Y->-Z (so sweepBack goes toward +Z tail), extrude depth->Y
-  geo.rotateX(-Math.PI / 2);
-  geo.translate(0, -thickness * 0.5, 0);
-  geo.computeVertexNormals();
-  return geo;
-}
+import type { AircraftId, AircraftRig, ControlSurfaceRefs } from '../types';
 
 function makeWheelAssembly(
   strutLength: number,
@@ -108,10 +86,10 @@ function makeWheelAssembly(
   g.add(axle);
 
   const tire = new THREE.Mesh(
-    new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 20),
+    new THREE.TorusGeometry(wheelRadius - wheelWidth * 0.5, wheelWidth * 0.5, 10, 24),
     tireMat,
   );
-  tire.rotation.z = Math.PI / 2;
+  tire.rotation.y = Math.PI / 2;
   tire.position.y = -strutLength;
   tire.castShadow = true;
   g.add(tire);
@@ -282,8 +260,8 @@ function makeDualWheelAssembly(
   axle.position.y = -strutLength;
   g.add(axle);
 
-  const tireGeo = new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 24);
-  tireGeo.rotateZ(Math.PI / 2);
+  const tireGeo = new THREE.TorusGeometry(wheelRadius - wheelWidth * 0.5, wheelWidth * 0.5, 10, 24);
+  tireGeo.rotateY(Math.PI / 2);
   const hubGeo = new THREE.CylinderGeometry(wheelRadius * 0.52, wheelRadius * 0.52, wheelWidth + 0.03, 18);
   hubGeo.rotateZ(Math.PI / 2);
 
@@ -297,100 +275,6 @@ function makeDualWheelAssembly(
     g.add(hub);
   }
   return g;
-}
-
-/** Builds a unified Boeing 737-800 fuselage half-shell with seamless longitudinal dual-side UV mapping */
-function buildBoeingFuselageHalf(side: 'port' | 'starboard'): THREE.BufferGeometry {
-  // Station definitions: [z (nose=-17.4 .. tail=+18.4), radius, yCenter]
-  const stations: [number, number, number][] = [
-    [-17.4, 0.008, 0.14],
-    [-17.1, 0.36, 0.16],
-    [-16.5, 0.78, 0.21],
-    [-15.6, 1.18, 0.28],
-    [-14.6, 1.49, 0.36],
-    [-13.5, 1.72, 0.44],
-    [-12.4, 1.88, 0.49],
-    [-11.2, 1.94, 0.50],
-    [-8.0, 1.94, 0.50],
-    [-4.0, 1.94, 0.50],
-    [0.0, 1.94, 0.50],
-    [4.0, 1.94, 0.50],
-    [8.2, 1.94, 0.50],
-    [10.2, 1.84, 0.57],
-    [12.2, 1.62, 0.72],
-    [14.2, 1.28, 0.90],
-    [16.0, 0.88, 1.09],
-    [17.5, 0.50, 1.25],
-    [18.4, 0.22, 1.34],
-  ];
-
-  const zMin = stations[0][0];
-  const zMax = stations[stations.length - 1][0];
-  const len = zMax - zMin;
-  const ringSegs = 28;
-  const sCount = stations.length;
-  const isPort = side === 'port';
-  const signX = isPort ? -1 : 1;
-
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-
-  for (let i = 0; i < sCount; i++) {
-    const [z, r, yc] = stations[i];
-    const t = (z - zMin) / len; // 0 = nose, 1 = tail
-    for (let j = 0; j <= ringSegs; j++) {
-      const h = j / ringSegs; // 0 = crown (+Y), 1 = belly (-Y)
-      const theta = h * Math.PI;
-      const x = signX * r * Math.sin(theta);
-      // Slight subtle real-world double-bubble cabin squash on bottom belly
-      const ySquash = Math.cos(theta) < 0 ? 0.96 : 1.0;
-      const y = yc + r * Math.cos(theta) * ySquash;
-      positions.push(x, y, z);
-
-      // Exact un-mirrored atlas mapping:
-      // Port top half of canvas (v: 1.0 crown -> 0.5 belly), u: nose(0) -> tail(1)
-      // Starboard bottom half of canvas (v: 0.5 crown -> 0.0 belly), u: tail(0) -> nose(1)
-      const u = isPort ? t : 1 - t;
-      const v = isPort ? 1.0 - h * 0.5 : 0.5 - h * 0.5;
-      uvs.push(u, v);
-    }
-  }
-
-  const stride = ringSegs + 1;
-  for (let i = 0; i < sCount - 1; i++) {
-    for (let j = 0; j < ringSegs; j++) {
-      const a = i * stride + j;
-      const b = (i + 1) * stride + j;
-      const c = i * stride + (j + 1);
-      const d = (i + 1) * stride + (j + 1);
-      if (isPort) {
-        indices.push(a, c, b, b, c, d);
-      } else {
-        indices.push(a, b, c, b, d, c);
-      }
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-
-  // Weld shading normals smoothly across crown (j=0) and belly (j=ringSegs) seams
-  const norm = geo.attributes.normal;
-  for (let i = 0; i < sCount; i++) {
-    for (const jSeam of [0, ringSegs]) {
-      const idx = i * stride + jSeam;
-      const ny = norm.getY(idx);
-      const nz = norm.getZ(idx);
-      const inv = 1 / Math.hypot(ny, nz || 1);
-      norm.setXYZ(idx, 0, ny * inv, nz * inv);
-    }
-  }
-  norm.needsUpdate = true;
-  return geo;
 }
 
 /** Smooth curved blended winglet lofted seamlessly from the wingtip airfoil */
@@ -486,100 +370,16 @@ function addWingRootFairing(
  * Station tuple: [z, rx, ryTop, yCenter, ryBot?, chinePower?]
  * chinePower < 1 pulls horizontal flanks out into a crisp blended chine edge (ideal for SR-71 / F-16).
  */
-type FuselageStation = [number, number, number, number, number?, number?];
-
-function buildLoftedFuselageHalf(
-  side: 'port' | 'starboard',
-  stations: FuselageStation[],
-  ringSegs = 28,
-): THREE.BufferGeometry {
-  const zMin = stations[0][0];
-  const zMax = stations[stations.length - 1][0];
-  const len = Math.max(0.001, zMax - zMin);
-  const sCount = stations.length;
-  const isPort = side === 'port';
-  const signX = isPort ? -1 : 1;
-
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-
-  for (let i = 0; i < sCount; i++) {
-    const st = stations[i];
-    const z = st[0];
-    const rx = st[1];
-    const ryTop = st[2];
-    const yc = st[3];
-    const ryBot = st[4] ?? ryTop;
-    const chine = st[5] ?? 0; // 0 = smooth ellipse, >0 sharpens horizontal mid-cheek flare
-    const t = (z - zMin) / len;
-
-    for (let j = 0; j <= ringSegs; j++) {
-      const h = j / ringSegs; // 0 = crown (+Y), 1 = belly (-Y)
-      const theta = h * Math.PI;
-      const sinT = Math.sin(theta);
-      const cosT = Math.cos(theta);
-      const xFlare = chine > 0 ? Math.pow(sinT, 1.0 - Math.min(0.7, chine * 0.5)) * (1 + chine * Math.pow(sinT, 4) * 0.25) : sinT;
-      const x = signX * rx * xFlare;
-      const ry = cosT >= 0 ? ryTop : ryBot;
-      const yShape = chine > 0 ? Math.sign(cosT) * Math.pow(Math.abs(cosT), 1 + chine * 0.65) : cosT;
-      const y = yc + ry * yShape;
-      positions.push(x, y, z);
-
-      const u = isPort ? t : 1 - t;
-      const v = isPort ? 1.0 - h * 0.5 : 0.5 - h * 0.5;
-      uvs.push(u, v);
-    }
-  }
-
-  const stride = ringSegs + 1;
-  for (let i = 0; i < sCount - 1; i++) {
-    for (let j = 0; j < ringSegs; j++) {
-      const a = i * stride + j;
-      const b = (i + 1) * stride + j;
-      const c = i * stride + (j + 1);
-      const d = (i + 1) * stride + (j + 1);
-      if (isPort) {
-        indices.push(a, c, b, b, c, d);
-      } else {
-        indices.push(a, b, c, b, d, c);
-      }
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-
-  // Weld shading normals smoothly along crown (j=0) and belly (j=ringSegs) centerline seams
-  const norm = geo.attributes.normal;
-  for (let i = 0; i < sCount; i++) {
-    for (const jSeam of [0, ringSegs]) {
-      const idx = i * stride + jSeam;
-      const ny = norm.getY(idx);
-      const nz = norm.getZ(idx);
-      const inv = 1 / Math.hypot(ny, nz || 1);
-      norm.setXYZ(idx, 0, ny * inv, nz * inv);
-    }
-  }
-  norm.needsUpdate = true;
-  return geo;
-}
-
 function addUnifiedFuselage(
   model: THREE.Group,
   stations: FuselageStation[],
   mat: THREE.Material,
   ringSegs = 28,
 ) {
-  for (const side of ['port', 'starboard'] as const) {
-    const mesh = new THREE.Mesh(buildLoftedFuselageHalf(side, stations, ringSegs), mat);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    model.add(mesh);
-  }
+  const mesh = new THREE.Mesh(buildLoftedFuselage(stations, ringSegs * 2, 4), mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  model.add(mesh);
 }
 
 /** Exact endpoint-anchored cylindrical/streamlined strut — zero floating ends */
@@ -763,7 +563,7 @@ function makeAfterburnerFlame(radius: number, length: number, colorHex: number):
 }
 
 function makeGlassMaterial(tint = 0x93c5fd, opacity = 0.42): THREE.MeshPhysicalMaterial {
-  return new THREE.MeshPhysicalMaterial({
+  return createAircraftMaterial({
     color: tint,
     metalness: 0.1,
     roughness: 0.06,
@@ -1611,15 +1411,29 @@ export function buildAircraftRig(id: AircraftId, anisotropy: number): AircraftRi
     const bayDarkMat = new THREE.MeshStandardMaterial({ color: 0x161b22, roughness: 0.88, metalness: 0.15 });
     const exhaustCoreMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.34, metalness: 0.88 });
 
-    // 1. Unified sculpted fuselage (drooped radome + constant cabin + upward-swept tail cone)
-    // Exact dual-side longitudinal UV atlas -> zero cuts, upright un-mirrored branding & aligned windows
-    const fusePort = new THREE.Mesh(buildBoeingFuselageHalf('port'), bodyMat);
-    fusePort.castShadow = true;
-    fusePort.receiveShadow = true;
-    const fuseStbd = new THREE.Mesh(buildBoeingFuselageHalf('starboard'), bodyMat);
-    fuseStbd.castShadow = true;
-    fuseStbd.receiveShadow = true;
-    model.add(fusePort, fuseStbd);
+    // Drooped radome, constant-diameter cabin and tapered tail share the station loft.
+    const b737Stations: FuselageStation[] = [
+      [-17.4, 0.008, 0.008, 0.14],
+      [-17.1, 0.36, 0.36, 0.16],
+      [-16.5, 0.78, 0.78, 0.21],
+      [-15.6, 1.18, 1.18, 0.28],
+      [-14.6, 1.49, 1.49, 0.36],
+      [-13.5, 1.72, 1.72, 0.44],
+      [-12.4, 1.88, 1.88, 0.49],
+      [-11.2, 1.94, 1.94, 0.5],
+      [-8, 1.94, 1.94, 0.5],
+      [-4, 1.94, 1.94, 0.5],
+      [0, 1.94, 1.94, 0.5],
+      [4, 1.94, 1.94, 0.5],
+      [8.2, 1.94, 1.94, 0.5],
+      [10.2, 1.84, 1.84, 0.57],
+      [12.2, 1.62, 1.62, 0.72],
+      [14.2, 1.28, 1.28, 0.9],
+      [16, 0.88, 0.88, 1.09],
+      [17.5, 0.5, 0.5, 1.25],
+      [18.4, 0.22, 0.22, 1.34],
+    ];
+    addUnifiedFuselage(model, b737Stations, bodyMat, 32);
 
     // Subtle APU exhaust tail pipe integrated smoothly at end of tail cone
     const apuTip = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.65, 16), exhaustCoreMat);
@@ -3123,8 +2937,8 @@ export function buildAircraftRig(id: AircraftId, anisotropy: number): AircraftRi
       g.add(beam);
       for (const az of [-1.25, 0, 1.25]) {
         for (const wx of [-0.46, 0.46]) {
-          const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.32, 18), tireMat);
-          tire.rotation.z = Math.PI / 2;
+          const tire = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.16, 10, 22), tireMat);
+          tire.rotation.y = Math.PI / 2;
           tire.position.set(wx, -1.76, az);
           tire.castShadow = true;
           g.add(tire);
@@ -3626,6 +3440,26 @@ export function buildAircraftRig(id: AircraftId, anisotropy: number): AircraftRi
       new THREE.Vector3(0, 0.85, 11.9),
     );
     wingtipLocal = [new THREE.Vector3(-8.4, 0.1, 11.5), new THREE.Vector3(8.4, 0.1, 11.5)];
+  }
+
+  const controlSurfaces = [
+    controls.leftAileron,
+    controls.rightAileron,
+    controls.leftFlap,
+    controls.rightFlap,
+    controls.leftElevator,
+    controls.rightElevator,
+    controls.spoilers[0],
+    controls.spoilers[1],
+  ];
+  for (const surface of controlSurfaces) {
+    if (!(surface instanceof THREE.Mesh) || !(surface.geometry instanceof THREE.BoxGeometry)) continue;
+    surface.geometry.computeBoundingBox();
+    const size = surface.geometry.boundingBox!.getSize(new THREE.Vector3());
+    surface.geometry.dispose();
+    surface.geometry = makeBeveledControlSurface(size.x, size.z, size.y);
+    surface.castShadow = true;
+    surface.receiveShadow = true;
   }
 
   const dispose = () => {

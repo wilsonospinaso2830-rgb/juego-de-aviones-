@@ -1,4 +1,4 @@
-import type { EngineSoundType } from './types';
+import type { EngineSoundType } from '../types';
 
 /**
  * Multi-layer Web Audio synthesizer routed through a master DynamicsCompressorNode.

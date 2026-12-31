@@ -4,11 +4,11 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FlightHUD } from './components/FlightHUD';
-import { HangarUI } from './components/HangarUI';
-import { MissionModal } from './components/MissionModal';
-import { SimulatorEngine } from './sim/SimulatorEngine';
-import type { AircraftId, FlightHudData, MissionId, TouchInputState, WeatherMode } from './sim/types';
+import { FlightHUD } from './ui/FlightHUD';
+import { HangarUI } from './ui/HangarUI';
+import { MissionModal } from './ui/MissionModal';
+import { SimulatorEngine } from './flight/SimulatorEngine';
+import type { AircraftId, FlightHudData, MissionId, TouchInputState, WeatherMode } from './types';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);

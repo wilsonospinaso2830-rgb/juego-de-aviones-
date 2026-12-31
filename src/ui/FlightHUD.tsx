@@ -24,7 +24,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { FlightHudData, TouchInputState, WeatherMode } from '../sim/types';
+import type { FlightHudData, TouchInputState, WeatherMode } from '../types';
 
 interface FlightHUDProps {
   hud: FlightHudData;

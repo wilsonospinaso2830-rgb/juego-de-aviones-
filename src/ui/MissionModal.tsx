@@ -1,6 +1,6 @@
 import { Compass, Play, X } from 'lucide-react';
-import { MISSION_LIST } from '../sim/missions';
-import type { AircraftId, MissionId } from '../sim/types';
+import { MISSION_LIST } from '../flight/missions';
+import type { AircraftId, MissionId } from '../types';
 
 interface MissionModalProps {
   activeMissionId: MissionId;

@@ -1,8 +1,8 @@
 import { Cloud, Compass, Moon, Play, Sun, Sunrise, Volume2, VolumeX, ChevronDown, ChevronUp } from 'lucide-react';
 import { useState } from 'react';
-import { AIRCRAFT_ORDER, AIRCRAFT_SPECS } from '../sim/aircraftSpecs';
-import { MISSIONS_BY_ID } from '../sim/missions';
-import type { AircraftId, HangarCategory, MissionId, WeatherMode } from '../sim/types';
+import { AIRCRAFT_ORDER, AIRCRAFT_SPECS } from '../aircraft/aircraftSpecs';
+import { MISSIONS_BY_ID } from '../flight/missions';
+import type { AircraftId, HangarCategory, MissionId, WeatherMode } from '../types';
 
 interface HangarUIProps {
   selectedId: AircraftId;

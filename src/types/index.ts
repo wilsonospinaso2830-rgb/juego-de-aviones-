@@ -14,6 +14,8 @@ export type AircraftId =
   | 'f22'
   | 'sr71';
 
+export type AircraftForwardAxis = '+X' | '-X' | '+Z' | '-Z';
+
 export type HangarCategory = 'all' | 'civil' | 'classic_transport' | 'naval' | 'superiority_stealth';
 
 export type SpawnSiteId =
@@ -84,6 +86,9 @@ export interface AircraftSpec {
   spawnLabel: string;
   description: string;
   registration: string;
+  modelUrl: string;
+  modelForwardAxis?: AircraftForwardAxis;
+  dracoDecoderPath?: string;
   // Dimensions / camera
   length: number;
   wingspan: number;
@@ -290,6 +295,7 @@ export interface ControlSurfaceRefs {
   rudder2?: THREE.Object3D;
   propeller?: THREE.Object3D;
   propDisc?: THREE.Mesh;
+  canopy?: THREE.Object3D;
   extraPropellers?: THREE.Object3D[];
   extraPropDiscs?: THREE.Mesh[];
   fans: THREE.Object3D[];

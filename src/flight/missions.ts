@@ -1,4 +1,4 @@
-import type { MissionDefinition, MissionId } from './types';
+import type { MissionDefinition, MissionId } from '../types';
 
 export const MISSION_LIST: MissionDefinition[] = [
   {
