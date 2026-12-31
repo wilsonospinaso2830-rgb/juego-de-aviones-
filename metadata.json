@@ -1,0 +1,6 @@
+{
+  "name": "AeroVector 3D",
+  "description": "Simulador de vuelo 3D AAA arcade-realista con hangar interactivo, seis aeronaves diferenciadas, texturas procedurales PBR, combate aéreo y audio multicapa.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
